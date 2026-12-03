@@ -16,27 +16,65 @@ class TransactionStatus(StrEnum):
     COMMITTED = "committed"
     
 class Category(StrEnum):
-    FOOD_DRINKS = "food and drinks"
+    FOOD_DRINKS = "food_drinks"
     TRANSPORTATION = "transportation"
-    ENTERTAINMENT = "entertainment"
-    UTILITIES = "utilities"
-    HEALTHCARE = "healthcare"
-    EDUCATION = "education"
     PERSONAL_CARE = "personal_care"
-    SHOPPING = "shopping"
-    TRAVEL = "travel"
+    CONNECTIVITY = "connectivity"
+    ACADEMIC = "academic"
     OTHER = "other"
     
 class Source(StrEnum):
     DISCORD = "discord"
     CLI = "cli"
     
+class ExtractionStatus(StrEnum):
+    COMPLETE = "complete"
+    NEEDS_CLARIFICATION = "needs_clarification"
+    
+class ClarificationField(StrEnum):
+    TYPE = "type"
+    AMOUNT = "amount"
+    CATEGORY = "category"
+    DESCRIPTION = "description"
+    TRANSACTION_DATE = "transaction_date"
+    STATUS = "status"
+    
+class AmountSource(StrEnum):
+    EXPLICIT = "explicit"
+    ESTIMATED = "estimated"
+    MISSING = "missing"
+    
+class TransactionCandidate(BaseModel):
+    # Automatically trims whitespace on all strings
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    extraction_status: ExtractionStatus
+    type: TransactionType | None = None
+    amount: int | None = Field(default=None)
+    category: Category | None = None
+    description: str | None = Field(default=None)
+    transaction_date: date | None = None
+    status: TransactionStatus | None = None
+    amount_source: AmountSource | None = None
+    clarification_fields: list[ClarificationField] =Field(default_factory=list)
+    clarification_reason: str | None = None
+    position: int | None = None
+    
+    @field_validator("clarification_fields", mode="before")
+    @classmethod
+    def default_empty_list_if_none(cls, value: object) -> object:
+        if value is None:
+            return []
+        return value
+    
+class ExtractionBatch(BaseModel):
+    candidates: list[TransactionCandidate] = Field(default_factory=list)
 class TransactionExtraction(BaseModel):
     # Automatically trims whitespace on all strings before min_length checks run
     model_config = ConfigDict(str_strip_whitespace=True)
 
     type: TransactionType
-    amount: StrictInt = Field(gt=0)  # StrictInt rejects bool/float; gia tri>0 means > 0
+    amount: StrictInt = Field(gt=0)  # int rejects bool/float; gt=0 means > 0
     category: Category | None = None
     description: str = Field(min_length=1)
     transaction_date: date
