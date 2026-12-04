@@ -1,4 +1,3 @@
-from datetime import date, datetime
 from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 import time
@@ -58,7 +57,7 @@ class TransactionCandidate(BaseModel):
     amount_source: AmountSource | None = None
     clarification_fields: list[ClarificationField] =Field(default_factory=list)
     clarification_reason: str | None = None
-    position: int | None = None
+    position: StrictInt | None = Field(default=None, ge=0)
     
     @field_validator("clarification_fields", mode="before")
     @classmethod
@@ -69,6 +68,7 @@ class TransactionCandidate(BaseModel):
     
 class ExtractionBatch(BaseModel):
     candidates: list[TransactionCandidate] = Field(default_factory=list)
+    
 class TransactionExtraction(BaseModel):
     # Automatically trims whitespace on all strings before min_length checks run
     model_config = ConfigDict(str_strip_whitespace=True)
