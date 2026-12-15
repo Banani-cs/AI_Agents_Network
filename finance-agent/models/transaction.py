@@ -59,7 +59,6 @@ class AmountSource(StrEnum):
 
 
 class TransactionCandidate(BaseModel):
-    # Automatically trims whitespace on all strings
     model_config = ConfigDict(str_strip_whitespace=True)
 
     extraction_status: ExtractionStatus
@@ -87,33 +86,30 @@ class ExtractionBatch(BaseModel):
 
 
 class TransactionExtraction(BaseModel):
-    # Automatically trims whitespace on all strings before min_length checks run
     model_config = ConfigDict(str_strip_whitespace=True)
 
     type: TransactionType
-    amount: StrictInt = Field(gt=0)  # int rejects bool/float; gt=0 means > 0
+    amount: StrictInt = Field(gt=0)
     category: Category | None = None
     description: str = Field(min_length=1)
     transaction_date: date
     status: TransactionStatus
 
+    # Runs before transaction_date validation
     @field_validator("transaction_date", mode="before")
     @classmethod
     def reject_datetime(cls, value: object) -> object:
-        # Runs before Pydantic parses the input so timestamps aren't silently truncated
         if isinstance(value, datetime):
             raise TypeError("transaction_date must be a calendar date, not a datetime")
         return value
 
     @model_validator(mode="after")
     def validate_combinations(self) -> "TransactionExtraction":
-        # Cross-field rule 1: expense needs a category; income must have None
         if self.type == TransactionType.EXPENSE and self.category is None:
             raise ValueError("expense transactions require a category")
         if self.type == TransactionType.INCOME and self.category is not None:
             raise ValueError("income transactions cannot have a category")
 
-        # Cross-field rule 2: income must be RECEIVED; expense must be PAID or COMMITTED
         if self.type == TransactionType.INCOME and self.status not in {
             TransactionStatus.RECEIVED
         }:
@@ -132,21 +128,19 @@ class Transaction(TransactionExtraction):
     model_config = ConfigDict(str_strip_whitespace=True, frozen=True)
 
     id: UUID
-    logged_at: StrictInt = Field(gt=0)
+    logged_at: StrictInt = Field(gt=0)  # Unix timestamp in seconds
     source: Source
     source_message_id: str | None = Field(default=None, min_length=1)
-    source_position: StrictInt | None = Field(default=None, ge=0)  # ge=0 means >= 0
+    source_position: StrictInt | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def validate_source_metadata(self) -> "Transaction":
-        # - If source is DISCORD: source_message_id and source_position cannot be None
         if self.source == Source.DISCORD and (
             self.source_message_id is None or self.source_position is None
         ):
             raise ValueError(
                 "discord transactions require source_message_id and source_position"
             )
-        # - If source is CLI: source_message_id and source_position must both be None
         if self.source == Source.CLI and (
             self.source_message_id is not None or self.source_position is not None
         ):
@@ -168,18 +162,13 @@ class Transaction(TransactionExtraction):
     ) -> "Transaction":
         if not isinstance(reference_date, date) or isinstance(reference_date, datetime):
             raise TypeError("reference_date must be a date")
-        # Checks that reference_date is a date object and not a datetime object
         if (
             not isinstance(max_future_days, int)
             or isinstance(max_future_days, bool)
             or max_future_days < 0
         ):
             raise ValueError("max_future_days must be a non-negative integer")
-        # Checks that max_future_days is a non-negative integer and not a boolean
 
-        # Cross-field validation rules:
-
-        # 1 - If status is PAID or RECEIVED: transaction_date cannot be after reference_date
         if (
             extraction.status in {TransactionStatus.PAID, TransactionStatus.RECEIVED}
             and extraction.transaction_date > reference_date
@@ -187,7 +176,6 @@ class Transaction(TransactionExtraction):
             raise ValueError(
                 "PAID or RECEIVED transactions cannot have a transaction_date after the reference_date"
             )
-        # 2 - If status is COMMITTED: transaction_date cannot be after reference_date + timedelta(days=max_future_days)
         if (
             extraction.status == TransactionStatus.COMMITTED
             and extraction.transaction_date

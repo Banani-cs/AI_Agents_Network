@@ -24,14 +24,14 @@ class ValidationResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_candidate_and_transaction(self) -> "ValidationResult":
-        # Cross-field validation rules:
-        # 1 - COMPLETE: transaction must be provided, and candidate must be None
+        # Validation rules:
+        # COMPLETE: transaction must be provided, and candidate must be None
         if self.status == ExtractionStatus.COMPLETE and (
             self.transaction is None or self.candidate is not None
         ):
             raise ValueError("COMPLETE status requires a transaction and no candidate")
 
-        # 2 - NEEDS_CLARIFICATION: candidate must be provided, and transaction must be None
+        # NEEDS_CLARIFICATION: candidate must be provided, and transaction must be None
         if self.status == ExtractionStatus.NEEDS_CLARIFICATION and (
             self.transaction is not None or self.candidate is None
         ):
@@ -62,41 +62,33 @@ def _validate_caller_context(
     source_message_id: str | None,
 ) -> None:
 
-    # 1 - If reference_date is not a date object or is a datetime object, raise ValueError
     if isinstance(reference_date, datetime) or not isinstance(reference_date, date):
         raise TypeError("reference_date must be a date")
 
-    # 2 - If max_future_days is not an integer, raise TypeError, or is a negative integer, raise ValueError
     if isinstance(max_future_days, bool) or not isinstance(max_future_days, int):
         raise TypeError("max_future_days must be an integer")
     if max_future_days < 0:
         raise ValueError("max_future_days must be a non-negative integer")
-    # 3 - If source is not a Source enum, raise TypeError
+
     is_source_enum = isinstance(source, Source)
     if not is_source_enum:
         raise TypeError("source must be a Source enum")
-
-    # 3.1 - If source is DISCORD
     if source == Source.DISCORD:
-        # 3.1.1
         if not isinstance(source_message_id, str) or source_message_id.strip() == "":
             raise ValueError(
                 "discord transactions require source_message_id to be a non-empty string"
             )
-        # 3.1.2
         if (
             candidate.position is None
             or isinstance(candidate.position, bool)
             or not isinstance(candidate.position, int)
         ):
             raise TypeError("discord transactions require position to be an integer")
-        # 3.1.3
         if candidate.position < 0:
             raise ValueError(
                 "discord transactions require position to be a non-negative integer"
             )
 
-    # 3.2 - If source is CLI and source_message_id is not None, raise ValueError
     if source == Source.CLI and source_message_id is not None:
         raise ValueError("cli transactions cannot have source_message_id")
 
@@ -107,15 +99,12 @@ def _collect_offending_fields(
 
     offending: list[ClarificationField] = []
 
-    # - 1
     if not isinstance(candidate.type, TransactionType):
         offending.append(ClarificationField.TYPE)
 
-    # - 2
     if candidate.amount_source != AmountSource.EXPLICIT:
         offending.append(ClarificationField.AMOUNT)
 
-    # - 3
     if (
         candidate.amount is None
         or isinstance(candidate.amount, bool)
@@ -123,30 +112,25 @@ def _collect_offending_fields(
         or candidate.amount <= 0
     ):
         offending.append(ClarificationField.AMOUNT)
-    # - 4
     if (
         not isinstance(candidate.description, str)
         or candidate.description.strip() == ""
     ):
         offending.append(ClarificationField.DESCRIPTION)
 
-    # - 5
     date_is_invalid = not isinstance(candidate.transaction_date, date) or isinstance(
         candidate.transaction_date, datetime
     )
     if date_is_invalid:
         offending.append(ClarificationField.TRANSACTION_DATE)
-    # - 6
     if not isinstance(candidate.status, TransactionStatus):
         offending.append(ClarificationField.STATUS)
 
-    # - 7
     if candidate.type == TransactionType.EXPENSE and not isinstance(
         candidate.category, Category
     ):
         offending.append(ClarificationField.CATEGORY)
 
-    # - 8
     if (
         candidate.type == TransactionType.EXPENSE
         and isinstance(candidate.status, TransactionStatus)
@@ -155,11 +139,9 @@ def _collect_offending_fields(
     ):
         offending.append(ClarificationField.STATUS)
 
-    # - 9
     if candidate.type == TransactionType.INCOME and candidate.category is not None:
         offending.append(ClarificationField.CATEGORY)
 
-    # - 10
     if (
         candidate.type == TransactionType.INCOME
         and isinstance(candidate.status, TransactionStatus)
@@ -167,7 +149,6 @@ def _collect_offending_fields(
     ):
         offending.append(ClarificationField.STATUS)
 
-    # - 11
     if (
         not date_is_invalid
         and (candidate.type, candidate.status)
@@ -179,7 +160,6 @@ def _collect_offending_fields(
     ):
         offending.append(ClarificationField.TRANSACTION_DATE)
 
-    # - 12
     if (
         not date_is_invalid
         and (candidate.type, candidate.status)
@@ -189,12 +169,13 @@ def _collect_offending_fields(
     ):
         offending.append(ClarificationField.TRANSACTION_DATE)
 
-    return list(dict.fromkeys(offending))  # Remove duplicates while preserving order
+    return list(dict.fromkeys(offending))
 
 
 def _merge_clarification_fields(
     existing: list[ClarificationField], detected: list[ClarificationField]
 ) -> list[ClarificationField]:
+    # Preserve existing field order and append newly detected fields without duplicates
     return list(dict.fromkeys(existing + detected))
 
 
@@ -209,19 +190,19 @@ def _build_clarification_reason(
 
     added = [f for f in all_fields if f not in existing_fields]
 
-    # - 1
+    # Existing reason plus newly detected fields: keep original reason and append only the new fields
     if cleaned and added:
         return f"{cleaned} (Additional missing or invalid fields: {', '.join(f.value for f in added)})"
 
-    # - 2
+    # Existing reason with no new fields: keep the cleaned existing reason
     if cleaned and not added:
         return cleaned
 
-    # - 3
+    # No existing reason, but offending fields exist: list all offending fields
     if not cleaned and all_fields:
         return f"Missing or invalid fields: {', '.join(f.value for f in all_fields)}"
 
-    # - 4
+    # No existing reason and no offending fields (e.g., upstream flagged NEEDS_CLARIFICATION): use generic fallback
     if not cleaned and not all_fields:
         return "Transaction details are ambiguous or incomplete; please restate or clarify."
 
@@ -234,6 +215,7 @@ def validate_candidate(
     max_future_days: int = 30,
     source_message_id: str | None = None,
 ) -> ValidationResult:
+    # Validate caller arguments and source metadata first; errors raise even if the candidate needs clarification
     _validate_caller_context(
         candidate,
         source=source,
@@ -252,6 +234,7 @@ def validate_candidate(
         candidate.clarification_fields, detected_offending_fields
     )
 
+    # Force clarification if upstream already flagged it or if any field rules failed
     if (
         candidate.extraction_status == ExtractionStatus.NEEDS_CLARIFICATION
         or len(merged_offending_fields) > 0
@@ -261,6 +244,7 @@ def validate_candidate(
             existing_fields=candidate.clarification_fields,
             all_fields=merged_offending_fields,
         )
+        # Return an updated copy so the caller's input candidate is not mutated
         updated_candidate = candidate.model_copy(
             update={
                 "extraction_status": ExtractionStatus.NEEDS_CLARIFICATION,
@@ -273,8 +257,10 @@ def validate_candidate(
             status=ExtractionStatus.NEEDS_CLARIFICATION, candidate=updated_candidate
         )
 
+    # Ignore candidate.position for CLI because Transaction forbids source_position on CLI records
     source_position = candidate.position if source == Source.DISCORD else None
 
+    # Construct strict extraction model, then promote to an immutable Transaction with metadata and date-window checks
     extraction = TransactionExtraction(
         type=candidate.type,
         amount=candidate.amount,
@@ -307,6 +293,7 @@ def validate_batch(
     transactions: list[Transaction] = []
     clarifications: list[TransactionCandidate] = []
 
+    # Validate each candidate with the same caller context; caller-context errors abort the entire batch
     for candidate in candidates:
         result = validate_candidate(
             candidate,
