@@ -1,7 +1,12 @@
 from datetime import date, datetime
 
 import pytest
-from core.validator import BatchValidationResult, ValidationResult, validate_candidate
+from core.validator import (
+    BatchValidationResult,
+    ValidationResult,
+    validate_batch,
+    validate_candidate,
+)
 from models.transaction import (
     AmountSource,
     Category,
@@ -57,7 +62,7 @@ def candidate() -> TransactionCandidate:
 def valid_candidate() -> TransactionCandidate:
     return TransactionCandidate(
         extraction_status=ExtractionStatus.COMPLETE,
-        status=TransactionStatus.PAID,
+        status=TransactionStatus.COMMITTED,
         type=TransactionType.EXPENSE,
         amount=120_000,
         category=Category.CONNECTIVITY,
@@ -66,7 +71,7 @@ def valid_candidate() -> TransactionCandidate:
         amount_source=AmountSource.EXPLICIT,
         clarification_fields=[],
         clarification_reason=None,
-        source_position=0,
+        source_position=None,
     )
 
 
@@ -145,7 +150,7 @@ def test_validation_frozen(transaction, candidate):
 # Suite 2: Caller-context fail-fast guards (Part B)
 def test_datetime_as_reference_date(valid_candidate):
 
-    with pytest.raises(TypeError, match="reference_date"):
+    with pytest.raises(TypeError, match="reference_date must be a date"):
         validate_candidate(
             valid_candidate, reference_date=datetime(2027, 1, 7), source=Source.CLI
         )
@@ -213,7 +218,10 @@ def test_invalid_source(valid_candidate):
 
 def test_Discord_blank_id(valid_candidate):
 
-    with pytest.raises(ValueError, match="source_message_id"):
+    with pytest.raises(
+        ValueError,
+        match="discord transactions require source_message_id to be a non-empty string",
+    ):
         validate_candidate(
             valid_candidate,
             reference_date=date(2027, 1, 7),
@@ -225,25 +233,147 @@ def test_Discord_blank_id(valid_candidate):
 
 def test_Discord_invalid_position(valid_candidate):
 
-    with pytest.raises(TypeError, match="source_position"):
+    with pytest.raises(
+        TypeError,
+        match="discord transactions require source_position to be an integer",
+    ):
         validate_candidate(
             valid_candidate,
             reference_date=date(2027, 1, 7),
             max_future_days=30,
             source=Source.DISCORD,
             source_message_id="1234567890",
-            source_position=None,
         )
 
 
-def test_Discord_negative_position(valid_candidate):
+def test_model_negative_position(valid_candidate):
 
-    with pytest.raises(ValueError, match="source_position"):
+    with pytest.raises(ValidationError) as exc_info:
+        TransactionCandidate(
+            extraction_status=ExtractionStatus.NEEDS_CLARIFICATION,
+            status=TransactionStatus.COMMITTED,
+            type=TransactionType.EXPENSE,
+            amount=None,
+            category=Category.CONNECTIVITY,
+            description="Monthly internet bill",
+            transaction_date=date(2027, 1, 7),
+            amount_source=None,
+            clarification_fields=["amount"],
+            clarification_reason="Amount is missing",
+            source_position=-1,
+        )
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == ("source_position",)
+    assert errors[0]["type"] == "greater_than_equal"
+
+
+def test_CLI_non_null_source_message_id(valid_candidate):
+
+    with pytest.raises(
+        ValueError, match="cli transactions cannot have source_message_id"
+    ):
         validate_candidate(
             valid_candidate,
             reference_date=date(2027, 1, 7),
             max_future_days=30,
-            source=Source.DISCORD,
+            source=Source.CLI,
             source_message_id="1234567890",
-            position=-1,
+        )
+
+
+def test_unknown_keyword_argument(valid_candidate):
+
+    with pytest.raises(ValidationError) as exc_info:
+        TransactionCandidate(
+            extraction_status=ExtractionStatus.NEEDS_CLARIFICATION,
+            status=TransactionStatus.COMMITTED,
+            type=TransactionType.EXPENSE,
+            amount=None,
+            category=Category.CONNECTIVITY,
+            description="Monthly internet bill",
+            transaction_date=date(2027, 1, 7),
+            amount_source=None,
+            clarification_fields=["amount"],
+            clarification_reason="Amount is missing",
+            source_position=None,
+            unknown_field="unexpected",
+        )
+
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["type"] == "extra_forbidden"
+    assert errors[0]["loc"] == ("unknown_field",)
+
+
+def test_empty_validate_batch_wrong_type_reference_date():
+
+    with pytest.raises(TypeError, match="reference_date must be a date"):
+        validate_batch(
+            candidates=[],
+            source=Source.CLI,
+            reference_date=datetime(2027, 1, 7),
+            max_future_days=30,
+        )
+
+
+def test_empty_validate_batch_wrong_type_max_future_days():
+
+    with pytest.raises(TypeError, match="max_future_days"):
+        validate_batch(
+            candidates=[],
+            source=Source.CLI,
+            reference_date=date(2027, 1, 7),
+            max_future_days=True,
+        )
+
+
+def test_empty_validate_negative_max_future_days():
+
+    with pytest.raises(ValueError, match="max_future_days"):
+        validate_batch(
+            candidates=[],
+            source=Source.CLI,
+            reference_date=date(2027, 1, 7),
+            max_future_days=-1,
+        )
+
+
+def test_empty_validate_batch_source_raw_string():
+
+    with pytest.raises(TypeError, match="source"):
+        validate_batch(
+            candidates=[],
+            source="CLI",
+            reference_date=date(2027, 1, 7),
+            max_future_days=30,
+        )
+
+
+def test_empty_validate_batch_Discord_blank_id():
+
+    with pytest.raises(
+        ValueError,
+        match="discord transactions require source_message_id to be a non-empty string",
+    ):
+        validate_batch(
+            candidates=[],
+            source=Source.DISCORD,
+            reference_date=date(2027, 1, 7),
+            max_future_days=30,
+            source_message_id="",
+        )
+
+
+def test_empty_validate_batch_CLI_with_source_message_id():
+
+    with pytest.raises(
+        ValueError, match="cli transactions cannot have source_message_id"
+    ):
+        validate_batch(
+            candidates=[],
+            source=Source.CLI,
+            reference_date=date(2027, 1, 7),
+            max_future_days=30,
+            source_message_id="1234567890",
         )

@@ -54,7 +54,6 @@ class BatchValidationResult(BaseModel):
 
 
 def _validate_caller_context(
-    candidate: TransactionCandidate,
     *,
     source: Source,
     reference_date: date,
@@ -70,27 +69,29 @@ def _validate_caller_context(
     if max_future_days < 0:
         raise ValueError("max_future_days must be a non-negative integer")
 
-    is_source_enum = isinstance(source, Source)
-    if not is_source_enum:
+    if not isinstance(source, Source):
         raise TypeError("source must be a Source enum")
-    if source == Source.DISCORD:
-        if not isinstance(source_message_id, str) or source_message_id.strip() == "":
-            raise ValueError(
-                "discord transactions require source_message_id to be a non-empty string"
-            )
-        if (
-            candidate.position is None
-            or isinstance(candidate.position, bool)
-            or not isinstance(candidate.position, int)
-        ):
-            raise TypeError("discord transactions require position to be an integer")
-        if candidate.position < 0:
-            raise ValueError(
-                "discord transactions require position to be a non-negative integer"
-            )
-
+    if source == Source.DISCORD and (
+        not isinstance(source_message_id, str) or source_message_id.strip() == ""
+    ):
+        raise ValueError(
+            "discord transactions require source_message_id to be a non-empty string"
+        )
     if source == Source.CLI and source_message_id is not None:
         raise ValueError("cli transactions cannot have source_message_id")
+
+
+def _validate_caller_context_candidate_level_guard(
+    candidate: TransactionCandidate,
+    *,
+    source: Source,
+) -> None:
+    if not isinstance(source, Source):
+        raise TypeError("source must be a Source enum")
+    if source == Source.DISCORD and candidate.source_position is None:
+            raise TypeError(
+                "discord transactions require source_position to be an integer"
+            )
 
 
 def _collect_offending_fields(
@@ -217,11 +218,15 @@ def validate_candidate(
 ) -> ValidationResult:
     # Validate caller arguments and source metadata first; errors raise even if the candidate needs clarification
     _validate_caller_context(
-        candidate,
         source=source,
         reference_date=reference_date,
         max_future_days=max_future_days,
         source_message_id=source_message_id,
+    )
+
+    _validate_caller_context_candidate_level_guard(
+        candidate,
+        source=source,
     )
 
     detected_offending_fields = _collect_offending_fields(
@@ -257,10 +262,8 @@ def validate_candidate(
             status=ExtractionStatus.NEEDS_CLARIFICATION, candidate=updated_candidate
         )
 
-    # Ignore candidate.position for CLI because Transaction forbids source_position on CLI records
-    source_position = candidate.position if source == Source.DISCORD else None
+    source_position = candidate.source_position if source == Source.DISCORD else None
 
-    # Construct strict extraction model, then promote to an immutable Transaction with metadata and date-window checks
     extraction = TransactionExtraction(
         type=candidate.type,
         amount=candidate.amount,
@@ -293,6 +296,14 @@ def validate_batch(
     transactions: list[Transaction] = []
     clarifications: list[TransactionCandidate] = []
 
+    # Calls _validate_caller_context_call_level_guard to validate the caller context for the entire batch
+
+    _validate_caller_context(
+        source=source,
+        reference_date=reference_date,
+        max_future_days=max_future_days,
+        source_message_id=source_message_id,
+    )
     # Validate each candidate with the same caller context; caller-context errors abort the entire batch
     for candidate in candidates:
         result = validate_candidate(

@@ -59,7 +59,7 @@ class AmountSource(StrEnum):
 
 
 class TransactionCandidate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     extraction_status: ExtractionStatus
     type: TransactionType | None = None
@@ -71,7 +71,7 @@ class TransactionCandidate(BaseModel):
     amount_source: AmountSource | None = None
     clarification_fields: list[ClarificationField] = Field(default_factory=list)
     clarification_reason: str | None = None
-    position: StrictInt | None = Field(default=None, ge=0)
+    source_position: StrictInt | None = Field(default=None, ge=0)
 
     @field_validator("clarification_fields", mode="before")
     @classmethod
