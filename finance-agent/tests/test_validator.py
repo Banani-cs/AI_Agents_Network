@@ -1,4 +1,6 @@
 from datetime import date, datetime
+from pprint import pprint
+from uuid import UUID
 
 import pytest
 from core.validator import (
@@ -377,3 +379,126 @@ def test_empty_validate_batch_CLI_with_source_message_id():
             max_future_days=30,
             source_message_id="1234567890",
         )
+
+
+# Suite 3: Happy-path promotion (Part C)
+def test_paid_expense_happy_path(valid_candidate):
+
+    paid_expense_candidate = valid_candidate.model_copy(
+        update={"status": TransactionStatus.PAID, "transaction_date": date.today()}
+    )
+    result = validate_candidate(
+        paid_expense_candidate,
+        reference_date=date.today(),
+        max_future_days=30,
+        source=Source.CLI,
+    )
+
+    wrong_date_result = validate_candidate(
+        paid_expense_candidate,
+        reference_date=date(2026, 1, 15),
+        max_future_days=30,
+        source=Source.CLI,
+    )
+
+    assert result.status == ExtractionStatus.COMPLETE
+    assert result.candidate is None
+    assert result.transaction is not None
+    assert isinstance(result.transaction.id, UUID)
+    assert isinstance(result.transaction.logged_at, int)
+    assert result.transaction.logged_at > 0
+
+    with pytest.raises(ValidationError, match="Instance is frozen"):
+        result.transaction.amount = 999
+
+    assert wrong_date_result.status == ExtractionStatus.NEEDS_CLARIFICATION
+    assert wrong_date_result.candidate is not None
+    assert wrong_date_result.transaction is None
+
+
+def test_committed_expense_happy_path(valid_candidate):
+
+    committed_expense_candidate = valid_candidate.model_copy(
+        update={
+            "status": TransactionStatus.COMMITTED,
+            "transaction_date": date(2027, 1, 7),
+        }
+    )
+    result = validate_candidate(
+        committed_expense_candidate,
+        reference_date=date(2026, 12, 8),
+        max_future_days=30,
+        source=Source.CLI,
+    )
+
+    assert result.status == ExtractionStatus.COMPLETE
+
+
+def test_received_income_happy_path(valid_candidate):
+
+    received_income_candidate = valid_candidate.model_copy(
+        update={
+            "status": TransactionStatus.RECEIVED,
+            "type": TransactionType.INCOME,
+            "transaction_date": date(2026, 12, 20),
+            "category": None,
+        }
+    )
+    result = validate_candidate(
+        received_income_candidate,
+        reference_date=date.today(),
+        max_future_days=30,
+        source=Source.CLI,
+    )
+
+    assert result.status == ExtractionStatus.COMPLETE, (
+        f"Expected COMPLETE for valid RECEIVED income, got {result.status.value}. "
+        f"Flagged: {result.candidate.clarification_fields} | Reason: {result.candidate.clarification_reason}"
+    )
+
+
+def test_Discord_metadata_happy_path(valid_candidate):
+
+    discord_candidate = valid_candidate.model_copy(
+        update={
+            "status": TransactionStatus.COMMITTED,
+            "transaction_date": date(2027, 1, 7),
+            "source_position": 3,
+        }
+    )
+    result = validate_candidate(
+        discord_candidate,
+        reference_date=date(2026, 12, 8),
+        max_future_days=30,
+        source=Source.DISCORD,
+        source_message_id="msg_42",
+    )
+
+    assert result.status == ExtractionStatus.COMPLETE
+    assert result.transaction.source_message_id == "msg_42"
+    assert result.transaction.source_position == 3
+
+
+def test_CLI_position_stripping_happy_path(valid_candidate):
+
+    cli_candidate = valid_candidate.model_copy(
+        update={
+            "status": TransactionStatus.COMMITTED,
+            "transaction_date": date(2027, 1, 7),
+            "source_position": 5,
+        }
+    )
+    result = validate_candidate(
+        cli_candidate,
+        reference_date=date(2026, 12, 8),
+        max_future_days=30,
+        source=Source.CLI,
+    )
+
+    assert result.status == ExtractionStatus.COMPLETE
+    assert result.transaction.source_message_id is None
+    assert result.transaction.source_position is None
+
+
+# Suite 4: Soft triage and all 12 domain rules (Part C)
+# def

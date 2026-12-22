@@ -81,7 +81,7 @@ def _validate_caller_context(
         raise ValueError("cli transactions cannot have source_message_id")
 
 
-def _validate_caller_context_candidate_level_guard(
+def _validate_candidate_position(
     candidate: TransactionCandidate,
     *,
     source: Source,
@@ -89,9 +89,7 @@ def _validate_caller_context_candidate_level_guard(
     if not isinstance(source, Source):
         raise TypeError("source must be a Source enum")
     if source == Source.DISCORD and candidate.source_position is None:
-            raise TypeError(
-                "discord transactions require source_position to be an integer"
-            )
+        raise TypeError("discord transactions require source_position to be an integer")
 
 
 def _collect_offending_fields(
@@ -224,7 +222,7 @@ def validate_candidate(
         source_message_id=source_message_id,
     )
 
-    _validate_caller_context_candidate_level_guard(
+    _validate_candidate_position(
         candidate,
         source=source,
     )
